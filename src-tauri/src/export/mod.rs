@@ -1102,6 +1102,7 @@ pub async fn run_headless_export(
         dpi: None,
         on_conflict: session.on_conflict,
         export_original: session.export_original,
+        write_offset_time_original: false,
     };
 
     let mut custom_adjustments = None;

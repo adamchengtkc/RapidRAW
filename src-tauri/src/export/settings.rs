@@ -127,6 +127,8 @@ pub struct ExportSettings {
     pub on_conflict: Option<ConflictAction>,
     #[serde(default)]
     pub export_original: Option<OriginalExportOptions>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub write_offset_time_original: bool,
 }
 
 fn default_hdr_headroom() -> f32 {

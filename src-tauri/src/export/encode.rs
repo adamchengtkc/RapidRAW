@@ -60,6 +60,7 @@ pub fn save_image_with_metadata(
                 export_settings.strip_gps,
                 Some(image.dimensions()),
                 is_srgb,
+                export_settings.write_offset_time_original,
             )
         } else {
             None
@@ -77,6 +78,7 @@ pub fn save_image_with_metadata(
             export_xmp,
             export_settings.dpi,
             is_srgb,
+            export_settings.write_offset_time_original,
         )?;
     }
 

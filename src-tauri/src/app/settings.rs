@@ -400,6 +400,8 @@ pub struct ExportPreset {
     pub preserve_timestamps: Option<bool>,
     #[serde(default)]
     pub on_conflict: Option<ConflictAction>,
+    #[serde(default)]
+    pub write_offset_time_original: Option<bool>,
 }
 
 pub fn default_export_presets() -> Vec<ExportPreset> {
@@ -453,6 +455,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             dpi: None,
             preserve_timestamps: Some(false),
             on_conflict: Some(ConflictAction::CreateUnique),
+            write_offset_time_original: Some(false),
         },
         ExportPreset {
             id: "default-fast".to_string(),
@@ -503,6 +506,7 @@ pub fn default_export_presets() -> Vec<ExportPreset> {
             dpi: None,
             preserve_timestamps: Some(false),
             on_conflict: Some(ConflictAction::CreateUnique),
+            write_offset_time_original: Some(false),
         },
     ]
 }

@@ -1065,7 +1065,9 @@
       "originalKeepExposure": "Keep exposure",
       "preserveFolders": "Preserve Folder Structure",
       "preserveTimestamps": "Set File Timestamps from EXIF Capture Date",
-      "title": "Export Settings"
+      "title": "Export Settings",
+      "writeOffsetTimeOriginal": "Write OffsetTimeOriginal using device time zone",
+      "writeOffsetTimeOriginalHint": "Writes the time zone offset of this device into the EXIF OffsetTimeOriginal tag."
     },
     "border": {
       "addBorder": "Add Border",

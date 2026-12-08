@@ -294,6 +294,7 @@ pub fn write_image_with_metadata(
     xmp: &ExportXmp,
     dpi: Option<u16>,
     is_srgb: bool,
+    write_offset_time_original: bool,
 ) -> Result<(), String> {
     let file_type = match output_format.to_lowercase().as_str() {
         "jpg" | "jpeg" => FileExtension::JPEG,
@@ -315,6 +316,7 @@ pub fn write_image_with_metadata(
         strip_gps,
         dpi,
         is_srgb,
+        write_offset_time_original,
     )?;
     embed_xmp(image_bytes, original_path_str, file_type, strip_gps, xmp);
 
@@ -328,15 +330,20 @@ fn write_exif_metadata(
     strip_gps: bool,
     dpi: Option<u16>,
     is_srgb: bool,
+    write_offset_time_original: bool,
 ) -> Result<(), String> {
     let dimensions = image::ImageReader::new(Cursor::new(image_bytes.as_slice()))
         .with_guessed_format()
         .ok()
         .and_then(|reader| reader.into_dimensions().ok());
 
-    let Some(mut metadata) =
-        collect_metadata_from_source(original_path_str, strip_gps, dimensions, is_srgb)
-    else {
+    let Some(mut metadata) = collect_metadata_from_source(
+        original_path_str,
+        strip_gps,
+        dimensions,
+        is_srgb,
+        write_offset_time_original,
+    ) else {
         return Ok(());
     };
 
@@ -366,6 +373,7 @@ pub fn collect_metadata_from_source(
     strip_gps: bool,
     dimensions: Option<(u32, u32)>,
     is_srgb: bool,
+    write_offset_time_original: bool,
 ) -> Option<Metadata> {
     let original_path = Path::new(original_path_str);
     if !original_path.exists() {
@@ -613,7 +621,15 @@ pub fn collect_metadata_from_source(
         metadata.set_tag(ExifTag::ExifImageHeight(vec![height]));
     }
 
+    if write_offset_time_original {
+        metadata.set_tag(ExifTag::OffsetTimeOriginal(host_utc_offset()));
+    }
+
     Some(metadata)
+}
+
+fn host_utc_offset() -> String {
+    chrono::Local::now().format("%:z").to_string()
 }
 
 pub struct ExportXmp {
@@ -960,7 +976,8 @@ pub fn encode_converted_image(
     source_path_str: &str,
 ) -> Result<Vec<u8>, String> {
     let dimensions = image::GenericImageView::dimensions(image);
-    let metadata = collect_metadata_from_source(source_path_str, false, Some(dimensions), false);
+    let metadata =
+        collect_metadata_from_source(source_path_str, false, Some(dimensions), false, false);
 
     match extension.to_lowercase().as_str() {
         "tif" | "tiff" => {

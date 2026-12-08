@@ -207,6 +207,8 @@ export default function ExportPanel({
     setPreserveTimestamps,
     stripGps,
     setStripGps,
+    writeOffsetTimeOriginal,
+    setWriteOffsetTimeOriginal,
     exportMasks,
     setExportMasks,
     exportOriginal,
@@ -546,6 +548,7 @@ export default function ExportPanel({
       border: borderSettings,
       pad: padSettings,
       stripGps,
+      writeOffsetTimeOriginal,
       exportMasks: exportMasks,
       exportOriginal: exportOriginal ? { crop: originalCrop, keepExposure: originalKeepExposure } : null,
       watermark: watermarkExportSettings(watermark),
@@ -1083,6 +1086,22 @@ export default function ExportPanel({
                             onChange={setPreserveTimestamps}
                           />
                         )}
+                        {[
+                          FileFormats.Jpeg,
+                          FileFormats.Png,
+                          FileFormats.Tiff,
+                          FileFormats.Webp,
+                          FileFormats.Jxl,
+                        ].includes(fileFormat as FileFormats) &&
+                          keepMetadata && (
+                            <Switch
+                              checked={writeOffsetTimeOriginal}
+                              disabled={isExporting}
+                              label={t('export.advanced.writeOffsetTimeOriginal')}
+                              tooltip={t('export.advanced.writeOffsetTimeOriginalHint')}
+                              onChange={setWriteOffsetTimeOriginal}
+                            />
+                          )}
                         {fileFormat !== FileFormats.Cube && destination !== 'immich' && (
                           <>
                             <Switch
