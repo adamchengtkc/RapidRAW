@@ -1,5 +1,5 @@
 #[cfg(target_os = "android")]
-use jni::objects::{JObject, JString, JValue};
+use jni::objects::{JClass, JObject, JString, JValue};
 #[cfg(target_os = "android")]
 use jni::{JNIEnv, JavaVM};
 #[cfg(target_os = "android")]
@@ -11,9 +11,19 @@ use std::fs;
 #[cfg(target_os = "android")]
 use std::path::PathBuf;
 #[cfg(target_os = "android")]
+use std::time::{Duration, Instant};
+#[cfg(target_os = "android")]
 static INIT_NDK_CONTEXT: std::sync::Once = std::sync::Once::new();
 #[cfg(target_os = "android")]
 static INIT_RUSTLS_PLATFORM_VERIFIER: std::sync::Once = std::sync::Once::new();
+#[cfg(target_os = "android")]
+const MAIN_ACTIVITY_CLASS: &str = "io.github.CyberTimon.RapidRAW.MainActivity";
+#[cfg(target_os = "android")]
+const ACCESS_MEDIA_LOCATION_PERMISSION: &str = "android.permission.ACCESS_MEDIA_LOCATION";
+#[cfg(target_os = "android")]
+const MEDIA_STORE_AUTHORITY: &str = "media";
+#[cfg(target_os = "android")]
+const ANDROID_Q_SDK_INT: i32 = 29;
 
 #[cfg(target_os = "android")]
 fn ndk_context_is_initialized() -> bool {
@@ -162,12 +172,16 @@ pub fn get_android_cached_lut_path(uri: &str, extension: &str) -> anyhow::Result
 }
 
 #[cfg(target_os = "android")]
+fn android_context_object<'local>(env: &mut JNIEnv<'local>) -> Result<JObject<'local>, String> {
+    env.new_local_ref(unsafe { JObject::from_raw(android_context().context().cast()) })
+        .map_err(|e| map_android_jni_error(env, e))
+}
+
+#[cfg(target_os = "android")]
 pub fn get_android_content_resolver<'local>(
     env: &mut JNIEnv<'local>,
 ) -> Result<JObject<'local>, String> {
-    let context = env
-        .new_local_ref(unsafe { JObject::from_raw(android_context().context().cast()) })
-        .map_err(|e| map_android_jni_error(env, e))?;
+    let context = android_context_object(env)?;
 
     let resolver = env
         .call_method(
@@ -184,6 +198,154 @@ pub fn get_android_content_resolver<'local>(
     }
 
     Ok(resolver)
+}
+
+#[cfg(target_os = "android")]
+fn android_sdk_int(env: &mut JNIEnv<'_>) -> Result<i32, String> {
+    env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
+        .and_then(|value| value.i())
+        .map_err(|e| map_android_jni_error(env, e))
+}
+
+#[cfg(target_os = "android")]
+fn has_android_permission(env: &mut JNIEnv<'_>, permission: &str) -> Result<bool, String> {
+    const PERMISSION_GRANTED: i32 = 0;
+    let context = android_context_object(env)?;
+    let permission = env
+        .new_string(permission)
+        .map_err(|e| map_android_jni_error(env, e))?;
+    env.call_method(
+        &context,
+        "checkSelfPermission",
+        "(Ljava/lang/String;)I",
+        &[(&permission).into()],
+    )
+    .and_then(|value| value.i())
+    .map(|result| result == PERMISSION_GRANTED)
+    .map_err(|e| map_android_jni_error(env, e))
+}
+
+#[cfg(target_os = "android")]
+fn load_app_class<'local>(
+    env: &mut JNIEnv<'local>,
+    class_name: &str,
+) -> Result<JClass<'local>, String> {
+    // FindClass on a natively attached thread only consults the system class loader,
+    // so the app's own classes must be loaded through the app context's loader.
+    let context = android_context_object(env)?;
+    let loader = env
+        .call_method(&context, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])
+        .and_then(|value| value.l())
+        .map_err(|e| map_android_jni_error(env, e))?;
+    let class_name = env
+        .new_string(class_name)
+        .map_err(|e| map_android_jni_error(env, e))?;
+    env.call_method(
+        &loader,
+        "loadClass",
+        "(Ljava/lang/String;)Ljava/lang/Class;",
+        &[(&class_name).into()],
+    )
+    .and_then(|value| value.l())
+    .map(JClass::from)
+    .map_err(|e| map_android_jni_error(env, e))
+}
+
+/// Without ACCESS_MEDIA_LOCATION, MediaProvider serves every photo with its GPS EXIF
+/// values zeroed in place, so a file imported into the library would permanently lose
+/// its location. Prompts for the permission when it is missing and waits for the answer
+/// before the import proceeds; failures only log, the import then continues as before.
+#[cfg(target_os = "android")]
+pub fn ensure_android_media_location_access() {
+    // Mirrors MainActivity.MEDIA_LOCATION_REQUESTED.
+    const MEDIA_LOCATION_REQUESTED: i32 = 1;
+    const PROMPT_TIMEOUT: Duration = Duration::from_secs(120);
+    const POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+    let result = (|| -> Result<(), String> {
+        let vm = unsafe { JavaVM::from_raw(android_context().vm().cast()) }
+            .map_err(|e| format!("Failed to access Android JVM: {}", e))?;
+        let mut env = vm
+            .attach_current_thread()
+            .map_err(|e| format!("Failed to attach current thread to Android JVM: {}", e))?;
+
+        let activity_class = load_app_class(&mut env, MAIN_ACTIVITY_CLASS)?;
+        let state = env
+            .call_static_method(
+                &activity_class,
+                "requestMediaLocationPermission",
+                "()I",
+                &[],
+            )
+            .and_then(|value| value.i())
+            .map_err(|e| map_android_jni_error(&mut env, e))?;
+        if state != MEDIA_LOCATION_REQUESTED {
+            return Ok(());
+        }
+
+        let deadline = Instant::now() + PROMPT_TIMEOUT;
+        while Instant::now() < deadline {
+            std::thread::sleep(POLL_INTERVAL);
+            let pending = env
+                .call_static_method(
+                    &activity_class,
+                    "isMediaLocationPermissionPending",
+                    "()Z",
+                    &[],
+                )
+                .and_then(|value| value.z())
+                .map_err(|e| map_android_jni_error(&mut env, e))?;
+            if !pending {
+                return Ok(());
+            }
+        }
+        Err("Timed out waiting for the media location permission prompt.".into())
+    })();
+
+    if let Err(e) = result {
+        log::warn!(
+            "Could not ensure access to media location metadata; imported files may lose GPS data: {}",
+            e
+        );
+    }
+}
+
+/// MediaStore redacts location metadata from the bytes it serves unless the caller holds
+/// ACCESS_MEDIA_LOCATION and explicitly asks for the original file.
+#[cfg(target_os = "android")]
+fn require_original_media<'local>(
+    env: &mut JNIEnv<'local>,
+    uri: JObject<'local>,
+) -> Result<JObject<'local>, String> {
+    if android_sdk_int(env)? < ANDROID_Q_SDK_INT
+        || !has_android_permission(env, ACCESS_MEDIA_LOCATION_PERMISSION)?
+    {
+        return Ok(uri);
+    }
+
+    let authority = env
+        .call_method(&uri, "getAuthority", "()Ljava/lang/String;", &[])
+        .and_then(|value| value.l())
+        .map_err(|e| map_android_jni_error(env, e))?;
+    if authority.is_null() {
+        return Ok(uri);
+    }
+    let authority: String = env
+        .get_string(&JString::from(authority))
+        .map_err(|e| map_android_jni_error(env, e))?
+        .into();
+    if authority != MEDIA_STORE_AUTHORITY {
+        return Ok(uri);
+    }
+
+    env.call_static_method(
+        "android/provider/MediaStore",
+        "setRequireOriginal",
+        "(Landroid/net/Uri;)Landroid/net/Uri;",
+        &[(&uri).into()],
+    )
+    .and_then(|value| value.l())
+    .map_err(|e| map_android_jni_error(env, e))
 }
 
 #[cfg(target_os = "android")]
@@ -331,6 +493,7 @@ pub fn read_android_content_uri(uri_str: &str) -> Result<Vec<u8>, String> {
 
     let resolver = get_android_content_resolver(&mut env)?;
     let uri = parse_android_uri(&mut env, uri_str)?;
+    let uri = require_original_media(&mut env, uri)?;
     let input_stream = env
         .call_method(
             &resolver,

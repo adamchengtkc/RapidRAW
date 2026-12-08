@@ -845,6 +845,10 @@ pub async fn import_files(
     let _ = app_handle.emit("import-start", serde_json::json!({ "total": total_files }));
 
     tauri::async_runtime::spawn_blocking(move || {
+        // Both content URIs and FUSE paths are served location-redacted without this.
+        #[cfg(target_os = "android")]
+        ensure_android_media_location_access();
+
         for (i, source_path_str) in source_paths.iter().enumerate() {
             let _ = app_handle.emit(
                 "import-progress",
