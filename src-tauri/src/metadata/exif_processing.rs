@@ -221,6 +221,34 @@ fn apex_f_number(aperture_value: f32) -> f32 {
     2f32.powf(aperture_value / 2.0)
 }
 
+fn format_f_number(f_number: f32) -> String {
+    let rounded = (f_number * 10.0).round() / 10.0;
+    if rounded.fract() == 0.0 {
+        format!("f/{}", rounded as u32)
+    } else {
+        format!("f/{:.1}", rounded)
+    }
+}
+
+/// Cameras without aperture coupling (e.g. Leica M bodies) omit FNumber and only record
+/// the APEX ApertureValue, which the camera details in the UI do not read.
+fn fill_missing_f_number(map: &mut HashMap<String, String>) {
+    if map.contains_key("FNumber") {
+        return;
+    }
+    let Some(aperture_value) = map
+        .get("ApertureValue")
+        .and_then(|value| value.trim().trim_start_matches("f/").parse::<f32>().ok())
+        .filter(|value| value.is_finite())
+    else {
+        return;
+    };
+    map.insert(
+        "FNumber".to_string(),
+        format_f_number(apex_f_number(aperture_value)),
+    );
+}
+
 fn exposure_time_in(map: &HashMap<String, String>) -> Option<f32> {
     let Some(text) = map.get("ExposureTime") else {
         return map
@@ -481,6 +509,7 @@ pub fn extract_metadata(file_bytes: &[u8]) -> Option<HashMap<String, String>> {
         {
             insert_missing_lens_fields(&mut map, &lens);
         }
+        fill_missing_f_number(&mut map);
         return Some(map);
     }
 
@@ -729,6 +758,7 @@ pub fn extract_metadata(file_bytes: &[u8]) -> Option<HashMap<String, String>> {
     if let Some(lens) = &metadata.lens {
         insert_missing_lens_fields(&mut map, lens);
     }
+    fill_missing_f_number(&mut map);
 
     Some(map)
 }
@@ -856,6 +886,7 @@ pub fn read_exif_data_from_bytes(path: &str, file_bytes: &[u8]) -> HashMap<Strin
             exif_data.insert(field.tag.to_string(), truncate_large_exif(&raw_val));
         }
     }
+    fill_missing_f_number(&mut exif_data);
     exif_data
 }
 
@@ -909,4 +940,42 @@ pub fn truncate_large_exif(value: &str) -> String {
     }
 
     value.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map(entries: &[(&str, &str)]) -> HashMap<String, String> {
+        entries
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn derives_f_number_from_apex_aperture_value() {
+        let mut exif = map(&[("ApertureValue", "f/4.96")]);
+        fill_missing_f_number(&mut exif);
+        assert_eq!(exif.get("FNumber").map(String::as_str), Some("f/5.6"));
+
+        let mut exif = map(&[("ApertureValue", "0.5234")]);
+        fill_missing_f_number(&mut exif);
+        assert_eq!(exif.get("FNumber").map(String::as_str), Some("f/1.2"));
+
+        let mut exif = map(&[("ApertureValue", "6")]);
+        fill_missing_f_number(&mut exif);
+        assert_eq!(exif.get("FNumber").map(String::as_str), Some("f/8"));
+    }
+
+    #[test]
+    fn keeps_recorded_f_number_and_tolerates_missing_aperture() {
+        let mut exif = map(&[("FNumber", "f/2"), ("ApertureValue", "f/4.96")]);
+        fill_missing_f_number(&mut exif);
+        assert_eq!(exif.get("FNumber").map(String::as_str), Some("f/2"));
+
+        let mut exif = map(&[("ExposureTime", "1/30 s")]);
+        fill_missing_f_number(&mut exif);
+        assert!(!exif.contains_key("FNumber"));
+    }
 }
